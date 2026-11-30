@@ -591,11 +591,11 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 def build_slot_number_keyboard(action_prefix: str) -> InlineKeyboardMarkup:
     # action_prefix: set_qr | set_btn | set_txt | set_color_slot
     labels = [
-        ("1️⃣ 1st Number", "primary"),
-        ("2️⃣ 2nd Number", "danger"),
-        ("3️⃣ 3rd Number", "success"),
-        ("4️⃣ 4th Number", "primary"),
-        ("5️⃣ 5th Number", "danger"),
+        (" Number", "primary"),
+        (" Number", "danger"),
+        (" Number", "success"),
+        (" Number", "primary"),
+        (" Number", "danger"),
     ]
     rows = []
     for idx, (lbl, st) in enumerate(labels):
