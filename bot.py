@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 BOT_TOKEN = (
     os.getenv("BOT_TOKEN")
-    or "8952746230:AAG54d6765BiySuKBc11VUbYv2FDq10TJ7E"
+    or "8956223424:AAHHWlwOx9R1-demq-B7C4cswMuGPaJnxG8"
 ).strip()
 ADMIN_ID = int(os.getenv("ADMIN_ID", "6632236983"))
 PORT = int(os.getenv("PORT", "10000"))
