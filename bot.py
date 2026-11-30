@@ -121,7 +121,7 @@ DEFAULT_PREMIUM_EMOJIS = {
 
 DEFAULT_SLOTS = [
     {
-        "num_label": "1st",
+        "num_label": "",
         "badge": "",
         "style": "primary",
         "button_name": "1st • Black Pack",
@@ -130,7 +130,7 @@ DEFAULT_SLOTS = [
         "qr": "",
     },
     {
-        "num_label": "2nd",
+        "num_label": "",
         "badge": "",
         "style": "danger",
         "button_name": "2nd • Orange Pack",
@@ -139,7 +139,7 @@ DEFAULT_SLOTS = [
         "qr": "",
     },
     {
-        "num_label": "3rd",
+        "num_label": "",
         "badge": "",
         "style": "success",
         "button_name": "3rd • Green Pack",
@@ -148,7 +148,7 @@ DEFAULT_SLOTS = [
         "qr": "",
     },
     {
-        "num_label": "4th",
+        "num_label": "",
         "badge": "",
         "style": "primary",
         "button_name": "4th • Blue Pack",
@@ -591,11 +591,11 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 def build_slot_number_keyboard(action_prefix: str) -> InlineKeyboardMarkup:
     # action_prefix: set_qr | set_btn | set_txt | set_color_slot
     labels = [
-        (" Number", "primary"),
-        (" Number", "danger"),
-        (" Number", "success"),
-        (" Number", "primary"),
-        (" Number", "danger"),
+        (" 1 Number", "primary"),
+        (" 2 Number", "danger"),
+        (" 3 Number", "success"),
+        (" 4 Number", "primary"),
+        (" 5 Number", "danger"),
     ]
     rows = []
     for idx, (lbl, st) in enumerate(labels):
