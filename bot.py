@@ -1,5 +1,7 @@
 import os
 import logging
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadHTTPServer
 import mysql.connector
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
@@ -9,6 +11,8 @@ logger = logging.getLogger(__name__)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ")
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
+ADMIN_PANEL_URL = os.getenv("ADMIN_PANEL_URL", "https://your-vps-domain.com/admin/login.php")
+WEB_PORT = int(os.getenv("PORT", "10000"))
 
 DB_CONFIG = {
     "host": os.getenv("DB_HOST", "localhost"),
@@ -36,6 +40,56 @@ DEFAULT_BUTTONS = [
     {"slot_order": 8, "section": "bottom_left", "badge_emoji": "🛒", "label": "How to Buy", "action_type": "callback", "action_value": "how_to_buy"},
     {"slot_order": 9, "section": "bottom_right", "badge_emoji": "📩", "label": "Complaint", "action_type": "callback", "action_value": "complaint"},
 ]
+
+
+class StatusHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bot Service Status</title>
+<style>
+  body {{
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    font-family: system-ui, sans-serif; background: #070913; color: #f8fafc;
+  }}
+  .box {{
+    max-width: 440px; padding: 28px; border-radius: 18px; text-align: center;
+    background: #0f172a; border: 1px solid rgba(255,255,255,0.12);
+  }}
+  a.btn {{
+    display: inline-block; margin-top: 16px; padding: 12px 20px; border-radius: 10px;
+    text-decoration: none; font-weight: 700; color: #070913;
+    background: linear-gradient(90deg, #ffd600, #ff2e93, #00e5ff);
+  }}
+  p {{ color: #94a3b8; font-size: 0.92rem; }}
+</style>
+</head>
+<body>
+  <div class="box">
+    <h2>Telegram Bot is Running</h2>
+    <p>Web service active on Render. Admin panel open karne ke liye neeche click karein:</p>
+    <a class="btn" href="{ADMIN_PANEL_URL}" target="_blank" rel="noopener noreferrer">Open Admin Panel</a>
+  </div>
+</body>
+</html>""".encode("utf-8")
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(html)))
+        self.end_headers()
+        self.wfile.write(html)
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_web_server():
+    server = ThreadHTTPServer(("0.0.0.0", WEB_PORT), StatusHandler)
+    logger.info(f"Web server listening on port {WEB_PORT}")
+    server.serve_forever()
 
 
 def get_panel_data():
@@ -70,17 +124,14 @@ def build_keyboard(buttons):
     right_buttons = [b for b in buttons if b["section"] == "bottom_right"]
 
     rows = []
-    # First 6 buttons in 2-column grid (3 rows)
     first_six = top_buttons[:6]
     for i in range(0, len(first_six), 2):
         pair = [make_btn(b) for b in first_six[i:i + 2]]
         rows.append(pair)
 
-    # 7th button full row
     if len(top_buttons) >= 7:
         rows.append([make_btn(top_buttons[6])])
 
-    # Bottom row: left (How to Buy) & right (Complaint)
     bottom_row = []
     if left_buttons:
         bottom_row.append(make_btn(left_buttons[0]))
@@ -152,12 +203,13 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def main():
+    threading.Thread(target=start_web_server, daemon=True).start()
     app = ApplicationBuilder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CallbackQueryHandler(callback_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, message_handler))
     logger.info("Bot is running...")
-    app.run_polling()
+    app.run_polling(stop_signals=None)
 
 
 if __name__ == "__main__":
