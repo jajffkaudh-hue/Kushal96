@@ -33,7 +33,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 BOT_TOKEN = (
-    os.getenv("BOT_TOKEN")
+    os.getenv("7759009883")
     or "9025851054:AAH2VFWk_d-p8hOa1rAlQdKnjzXYmp6rF7A"
 ).strip()
 ADMIN_ID = int(os.getenv("ADMIN_ID", "9154278073"))
