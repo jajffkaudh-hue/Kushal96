@@ -1,18 +1,27 @@
 import os
+import threading
 import time
 import random
 import requests
 import telebot
 from telebot import types
+from flask import Flask, jsonify
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ").strip()
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
-PANEL_URL = os.getenv("PANEL_URL", "").strip().rstrip("/")
+PORT = int(os.getenv("PORT", "10000"))
+
+# Render automatically sets RENDER_EXTERNAL_URL; fallback to PANEL_URL if provided
+PANEL_URL = (
+    os.getenv("PANEL_URL", "").strip().rstrip("/")
+    or os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+)
 
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY", "").strip()
 FIREWORKS_MODEL = os.getenv("FIREWORKS_MODEL", "accounts/fireworks/models/gpt-oss-20b").strip()
 FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions"
 
+app = Flask(__name__)
 bot = telebot.TeleBot(BOT_TOKEN)
 waiting_complaint = set()
 COLOR_BADGES = ["🟢", "🩷", "🔵", "🟡", "🟣", "🔴"]
@@ -67,7 +76,7 @@ HOW_TO_USE_TEXT = (
     "📌 How to Use\n\n"
     "1. /start bhejein aur First se Seventh tak koi bhi button dabayein.\n"
     "2. Har button ka apna option/action open hoga.\n"
-    "3. Admin Panel ke liye /admin.php link open karke login karein."
+    "3. Admin Panel ke liye /admin.php ya /login.php link open karke login karein."
 )
 
 HOW_TO_COMPLAIN_TEXT = (
@@ -197,7 +206,22 @@ def handle_messages(message):
     safe_reply(message, "Menu ke liye /start bhejein ya complaint ke liye How to Complain button dabayein.")
 
 
-if __name__ == "__main__":
+@app.route("/")
+def home():
+    return jsonify({
+        "status": "online",
+        "service": "Telegram Bot + Connected Web Service",
+        "panel_url": PANEL_URL or f"http://localhost:{PORT}",
+        "ai_enabled": bool(FIREWORKS_API_KEY),
+    })
+
+
+@app.route("/health")
+def health():
+    return "OK", 200
+
+
+def run_bot_polling():
     try:
         bot.delete_webhook(drop_pending_updates=False)
     except Exception as e:
@@ -209,3 +233,21 @@ if __name__ == "__main__":
         except Exception as e:
             print("Polling retry:", e)
             time.sleep(5)
+
+
+def keep_alive_loop():
+    if not PANEL_URL:
+        return
+    time.sleep(15)
+    while True:
+        try:
+            requests.get(f"{PANEL_URL}/health", timeout=10)
+        except Exception as e:
+            print("Keep-alive ping note:", e)
+        time.sleep(240)
+
+
+if __name__ == "__main__":
+    threading.Thread(target=run_bot_polling, daemon=True).start()
+    threading.Thread(target=keep_alive_loop, daemon=True).start()
+    app.run(host="0.0.0.0", port=PORT, debug=False)
