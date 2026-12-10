@@ -1,11 +1,6 @@
-#!/usr/bin/env bash
-set -e
-
-PORT="${PORT:-10000}"
-BOT_SCRIPT="/tmp/kushal_bot_runner.py"
-
-cat <<'EOF' > "$BOT_SCRIPT"
 import os
+import subprocess
+import threading
 import requests
 import telebot
 from telebot import types
@@ -13,6 +8,7 @@ from telebot import types
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ")
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
 PANEL_URL = os.getenv("PANEL_URL", "")
+PORT = os.getenv("PORT", "10000")
 
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY", "").strip()
 FIREWORKS_MODEL = os.getenv("FIREWORKS_MODEL", "accounts/fireworks/models/gpt-oss-20b").strip()
@@ -20,6 +16,13 @@ FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions"
 
 bot = telebot.TeleBot(BOT_TOKEN)
 waiting_complaint = set()
+
+
+def start_web_server():
+    try:
+        subprocess.Popen(["php", "-S", f"0.0.0.0:{PORT}", "-t", "."])
+    except Exception as e:
+        print("PHP server note:", e)
 
 
 def get_start_buttons():
@@ -110,7 +113,7 @@ def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
             },
             timeout=25,
         )
-        res.raise_for_status()
+        res.raise_status()
         data = res.json()
         raw = (data["choices"][0]["message"]["content"] or "").strip()
 
@@ -207,23 +210,6 @@ def handle_messages(message):
 
 
 if __name__ == "__main__":
-    print("Embedded Telegram bot with Fireworks AI started...")
+    threading.Thread(target=start_web_server, daemon=True).start()
+    print("Bot + PHP Web Service started...")
     bot.infinity_polling(skip_pending=True)
-EOF
-
-start_php() {
-  while true; do
-    php -S 0.0.0.0:"$PORT" -t . || true
-    sleep 2
-  done
-}
-
-start_bot() {
-  while true; do
-    python "$BOT_SCRIPT" || true
-    sleep 3
-  done
-}
-
-start_php &
-start_bot
