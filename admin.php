@@ -1,114 +1,15 @@
 <?php
 session_start();
+require_once __DIR__ . '/db.php';
 
-$ADMIN_USER = getenv('ADMIN_USER') ?: 'admin';
-$ADMIN_PASS = getenv('ADMIN_PASS') ?: 'admin123';
-$BOT_USERNAME = getenv('BOT_USERNAME') ?: '@Possssy_bot';
-$ADMIN_CHAT_ID = getenv('ADMIN_CHAT_ID') ?: '9154278073';
-$AI_ENABLED = !empty(getenv('FIREWORKS_API_KEY'));
-
-$STATE_FILE = __DIR__ . '/panel_state.json';
-$UPLOAD_DIR = __DIR__ . '/upload';
-if (!is_dir($UPLOAD_DIR)) {
-    @mkdir($UPLOAD_DIR, 0775, true);
-}
-
-$defaultState = [
-    'total_users' => 882,
-    'premium_users' => 4,
-    'revenue' => 286,
-    'joined_today' => 268,
-    'approved_count' => 7,
-    'pending_payments' => 0,
-    'rejected_count' => 10,
-    'broadcasts_sent' => 0,
-    'demo_videos' => 1,
-    'upi_id' => '',
-    'qr_uploaded' => false,
-    'welcome_media_set' => true,
-    'categories' => ['General', 'Videos', 'Photos', 'Payments', 'Support'],
-    'media_items' => [],
-];
-
-if (!file_exists($STATE_FILE)) {
-    file_put_contents($STATE_FILE, json_encode($defaultState, JSON_PRETTY_PRINT));
-}
-$state = json_decode(file_get_contents($STATE_FILE), true);
-if (!is_array($state)) {
-    $state = $defaultState;
-}
-$state = array_merge($defaultState, $state);
-
-function saveState(string $file, array $data): void {
-    file_put_contents($file, json_encode($data, JSON_PRETTY_PRINT));
-}
-
-function h(string $v): string {
-    return htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
-}
-
-// Login handling
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['do_login'])) {
-    $u = trim($_POST['username'] ?? '');
-    $p = $_POST['password'] ?? '';
-    if ($u === $ADMIN_USER && $p === $ADMIN_PASS) {
-        $_SESSION['panel_auth'] = true;
-        header('Location: admin.php');
-        exit;
-    } else {
-        $loginError = 'Galat username ya password!';
-    }
-}
-
-if (isset($_GET['logout'])) {
-    session_destroy();
-    header('Location: admin.php');
+if (!is_admin_authenticated()) {
+    header('Location: login.php');
     exit;
 }
 
-if (empty($_SESSION['panel_auth'])) {
-    ?>
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PHP Admin Login</title>
-    <style>
-      * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
-      body { min-height: 100vh; background: #070b14; color: #e2e8f0; display: flex; align-items: center; justify-content: center; padding: 18px; }
-      .card { width: 100%; max-width: 370px; background: #0d1424; border: 1px solid #1e293b; border-radius: 14px; padding: 24px; }
-      h2 { font-size: 1.15rem; margin-bottom: 6px; }
-      p { font-size: 0.82rem; color: #94a3b8; margin-bottom: 16px; }
-      label { display: block; font-size: 0.8rem; color: #94a3b8; margin-bottom: 5px; }
-      input { width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid #243249; background: #070b14; color: #fff; margin-bottom: 12px; }
-      button { width: 100%; padding: 11px; border: none; border-radius: 9px; background: #3b82f6; color: #fff; font-weight: 700; cursor: pointer; }
-      .err { background: rgba(239,68,68,0.16); border: 1px solid #ef4444; color: #fca5a5; padding: 9px; border-radius: 8px; font-size: 0.8rem; margin-bottom: 12px; }
-    </style>
-    </head>
-    <body>
-      <div class="card">
-        <h2>ADMIN PANEL LOGIN</h2>
-        <p>PHP Control Dashboard</p>
-        <?php if (!empty($loginError)): ?><div class="err"><?= h($loginError) ?></div><?php endif; ?>
-        <form method="POST">
-          <input type="hidden" name="do_login" value="1">
-          <label>Username</label>
-          <input type="text" name="username" value="<?= h($ADMIN_USER) ?>" required>
-          <label>Password</label>
-          <input type="password" name="password" placeholder="Password" required>
-          <button type="submit">Login</button>
-        </form>
-      </div>
-    </body>
-    </html>
-    <?php
-    exit;
-}
-
+$state = load_panel_state();
 $notice = '';
 
-// Quick actions via GET
 if (isset($_GET['act'])) {
     $act = $_GET['act'];
     if ($act === 'add_cat') {
@@ -131,32 +32,50 @@ if (isset($_GET['act'])) {
         $state['upi_id'] = 'admin@upi';
         $notice = 'UPI ID set ho gayi.';
     }
-    saveState($STATE_FILE, $state);
+    save_panel_state($state);
 }
 
-// Media upload handling
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['media_file'])) {
     $title = trim($_POST['title'] ?? 'Uploaded Media');
     $file = $_FILES['media_file'];
-    if ($file['error'] === UPLOAD_ERR_OK) {
+    if ($file['error'] === UPLOAD_ERR_OK && $file['size'] <= $MAX_FILE_SIZE) {
         $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-        $newName = 'media_' . time() . '_' . bin2hex(random_bytes(3)) . ($ext ? '.' . $ext : '');
-        $dest = $UPLOAD_DIR . '/' . $newName;
-        if (move_uploaded_file($file['tmp_name'], $dest)) {
-            $state['media_items'][] = [
-                'title' => $title,
-                'path' => 'upload/' . $newName,
-                'ext' => $ext,
-            ];
-            saveState($STATE_FILE, $state);
-            $notice = 'Media upload/upload folder mein save ho gaya.';
+        $isPhoto = in_array($ext, $ALLOWED_PHOTO_EXT, true);
+        $isVideo = in_array($ext, $ALLOWED_VIDEO_EXT, true);
+        if ($isPhoto || $isVideo) {
+            $mediaType = $isVideo ? 'video' : 'photo';
+            $newName = 'media_' . time() . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
+            $dest = UPLOAD_DIR . '/' . $newName;
+            $relPath = UPLOAD_URL . '/' . $newName;
+
+            if (move_uploaded_file($file['tmp_name'], $dest)) {
+                $state['media_items'][] = [
+                    'title' => $title,
+                    'path' => $relPath,
+                    'ext' => $ext,
+                    'media_type' => $mediaType,
+                ];
+                if ($isVideo) {
+                    $state['demo_videos']++;
+                }
+                save_panel_state($state);
+
+                if ($DB_CONNECTED && $conn) {
+                    $stmt = $conn->prepare("INSERT INTO media_items (title, file_path, media_type) VALUES (?, ?, ?)");
+                    $stmt->bind_param("sss", $title, $relPath, $mediaType);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+                $notice = 'Media upload folder aur feed mein save ho gaya.';
+            }
+        } else {
+            $notice = 'Unsupported file extension!';
         }
     }
 }
 
-$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-$host = $_SERVER['HTTP_HOST'] ?? 'localhost:10000';
-$panelUrl = $scheme . '://' . $host . '/admin.php';
+$panelUrl = current_panel_url('admin.php');
+$feedUrl = current_panel_url('index.php');
 $catCount = count($state['categories']);
 ?>
 <!DOCTYPE html>
@@ -164,7 +83,7 @@ $catCount = count($state['categories']);
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Admin Panel — Overview</title>
+<title>Admin Panel — <?= e(SITE_NAME) ?></title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
   body { background: #070b14; color: #e2e8f0; display: flex; min-height: 100vh; }
@@ -209,6 +128,7 @@ $catCount = count($state['categories']);
     <div class="brand">CONTROL PANEL</div>
     <div class="sec">Overview</div>
     <a class="nav-link active" href="admin.php">Dashboard</a>
+    <a class="nav-link" href="index.php">Media Feed</a>
     <div class="sec">Configuration</div>
     <a class="nav-link" href="admin.php?act=set_upi">Bot &amp; Payment Settings</a>
     <a class="nav-link" href="admin.php?act=add_cat">Categories</a>
@@ -221,16 +141,16 @@ $catCount = count($state['categories']);
 
   <main class="main">
     <div class="topbar">
-      <div><strong>Overview</strong></div>
-      <div class="url-box">Admin Link: <?= h($panelUrl) ?></div>
-      <div><a class="logout" href="admin.php?logout=1">Logout</a></div>
+      <div><strong><?= e(SITE_NAME) ?></strong></div>
+      <div class="url-box">Admin Link: <?= e($panelUrl) ?></div>
+      <div><a class="logout" href="logout.php">Logout</a></div>
     </div>
 
-    <?php if ($notice !== ''): ?><div class="notice"><?= h($notice) ?></div><?php endif; ?>
+    <?php if ($notice !== ''): ?><div class="notice"><?= e($notice) ?></div><?php endif; ?>
 
     <div class="banner">
-      <small>PHP Admin Panel • Active</small>
-      <strong>Live Control Dashboard</strong>
+      <small>Connected Control Dashboard • Active</small>
+      <strong>Live Bot &amp; Media System</strong>
     </div>
 
     <div class="kpi-grid">
@@ -270,14 +190,15 @@ $catCount = count($state['categories']);
       </div>
 
       <div class="panel">
-        <h3>🤖 Bot Status</h3>
+        <h3>🤖 Bot &amp; System Status</h3>
         <div class="row"><span>Bot Token</span><span class="ok">✓ Set</span></div>
-        <div class="row"><span>Admin Chat ID</span><span class="ok">✓ <?= h($ADMIN_CHAT_ID) ?></span></div>
-        <div class="row"><span>UPI ID</span><?= $state['upi_id'] !== '' ? '<span class="ok">✓ ' . h($state['upi_id']) . '</span>' : '<span class="bad">✕ Not Set</span>' ?></div>
+        <div class="row"><span>Admin Chat ID</span><span class="ok">✓ <?= e(ADMIN_CHAT_ID) ?></span></div>
+        <div class="row"><span>MySQL Database</span><?= $DB_CONNECTED ? '<span class="ok">✓ Connected</span>' : '<span class="bad">✕ JSON Fallback</span>' ?></div>
+        <div class="row"><span>UPI ID</span><?= $state['upi_id'] !== '' ? '<span class="ok">✓ ' . e($state['upi_id']) . '</span>' : '<span class="bad">✕ Not Set</span>' ?></div>
         <div class="row"><span>QR Code</span><?= !empty($state['qr_uploaded']) ? '<span class="ok">✓ Uploaded</span>' : '<span class="bad">✕ Not uploaded</span>' ?></div>
-        <div class="row"><span>Welcome Media</span><span class="ok">✓ Set</span></div>
         <div class="row"><span>Categories</span><span style="color:#fbbf24;"><?= $catCount ?> categories set</span></div>
-        <div class="row"><span>Bot Username</span><span><?= h($BOT_USERNAME) ?></span></div>
+        <div class="row"><span>Bot Username</span><span><?= e(BOT_USERNAME) ?></span></div>
+        <div class="row"><span>Media Feed</span><span><a href="<?= e($feedUrl) ?>" style="color:#38bdf8;">Open Feed</a></span></div>
       </div>
     </div>
 
