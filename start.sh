@@ -3,8 +3,15 @@ set -e
 
 PORT="${PORT:-10000}"
 
-# Start PHP server in background on Render's $PORT
 php -S 0.0.0.0:"$PORT" -t . &
+PHP_PID=$!
 
-# Start Python Telegram Bot in foreground
-python render_bot/bot.py
+cleanup() {
+  kill "$PHP_PID" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+while true; do
+  python bot.py || true
+  sleep 4
+done
