@@ -1,4 +1,5 @@
 import os
+import time
 import subprocess
 import threading
 import requests
@@ -8,7 +9,7 @@ from telebot import types
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ")
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
 PANEL_URL = os.getenv("PANEL_URL", "")
-PORT = os.getenv("PORT", "10000")
+PORT = int(os.getenv("PORT", "10000"))
 
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY", "").strip()
 FIREWORKS_MODEL = os.getenv("FIREWORKS_MODEL", "accounts/fireworks/models/gpt-oss-20b").strip()
@@ -22,7 +23,7 @@ def start_php_server():
     try:
         subprocess.Popen(["php", "-S", f"0.0.0.0:{PORT}", "-t", "."])
     except Exception as e:
-        print("PHP server error:", e)
+        print("PHP server note:", e)
 
 
 def get_start_buttons():
@@ -196,4 +197,14 @@ def handle_messages(message):
 
 if __name__ == "__main__":
     threading.Thread(target=start_php_server, daemon=True).start()
-    bot.infinity_polling(skip_pending=True)
+    try:
+        bot.delete_webhook(drop_pending_updates=False)
+    except Exception as e:
+        print("Webhook clear note:", e)
+
+    while True:
+        try:
+            bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
+        except Exception as e:
+            print("Polling retry:", e)
+            time.sleep(5)
