@@ -1,124 +1,110 @@
 import os
-import time
 import telebot
-import mysql.connector
+from telebot import types
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN")
-DB_HOST = os.getenv("DB_HOST", "localhost")
-DB_USER = os.getenv("DB_USER", "root")
-DB_PASS = os.getenv("DB_PASS", "")
-DB_NAME = os.getenv("DB_NAME", "kushal_media_db")
-UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./upload")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ")
+ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
 
-os.makedirs(UPLOAD_DIR, exist_ok=True)
 bot = telebot.TeleBot(BOT_TOKEN)
+waiting_complaint = set()
 
 
-def get_db():
-    return mysql.connector.connect(
-        host=DB_HOST,
-        user=DB_USER,
-        password=DB_PASS,
-        database=DB_NAME,
-        autocommit=True,
-    )
+def get_start_buttons():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    b1 = types.InlineKeyboardButton("1️⃣ Button 1", callback_data="btn_1")
+    b2 = types.InlineKeyboardButton("2️⃣ Button 2", callback_data="btn_2")
+    b3 = types.InlineKeyboardButton("3️⃣ Button 3", callback_data="btn_3")
+    b4 = types.InlineKeyboardButton("4️⃣ Button 4", callback_data="btn_4")
+    b5 = types.InlineKeyboardButton("5️⃣ Button 5", callback_data="btn_5")
+    b6 = types.InlineKeyboardButton("6️⃣ Button 6", callback_data="btn_6")
+    b7 = types.InlineKeyboardButton("7️⃣ Button 7", callback_data="btn_7")
+
+    markup.add(b1, b2)
+    markup.add(b3, b4)
+    markup.add(b5, b6)
+    markup.add(b7)
+    return markup
 
 
-def save_user(msg):
-    try:
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute(
-            """
-            INSERT IGNORE INTO bot_users (id, username, first_name)
-            VALUES (%s, %s, %s)
-            """,
-            (msg.from_user.id, msg.from_user.username or "", msg.from_user.first_name or ""),
-        )
-        cur.close()
-        conn.close()
-    except Exception as e:
-        print("DB user error:", e)
-
-
-def save_media_record(title: str, media_type: str, filename: str):
-    rel_path = f"upload/{filename}"
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute(
-        """
-        INSERT INTO media_items (title, media_type, file_path, source)
-        VALUES (%s, %s, %s, 'bot')
-        """,
-        (title, media_type, rel_path),
-    )
-    cur.close()
-    conn.close()
+START_CAPTION = (
+    "👋 Welcome! Neeche se koi bhi button chunein:\n\n"
+    "📌 *How to Use*\n"
+    "1. Neeche diye gaye 7 buttons mein se option chunein.\n"
+    "2. Har button ka apna feature/action chalega.\n"
+    "3. Kisi bhi waqt dobara menu ke liye /start bhejein.\n\n"
+    "🆘 *How to Complain*\n"
+    "• Agar koi issue ya complaint ho toh pehle /complain likhein (ya button/message se apni problem detail mein likhein).\n"
+    "• Aapki complaint seedha admin ke paas bhej di jayegi."
+)
 
 
 @bot.message_handler(commands=["start"])
 def cmd_start(message):
-    save_user(message)
-    bot.reply_to(
-        message,
-        "Namaste! Mujhe koi Photo ya Video bhejo — main use `upload/` aur database mein save kar dunga.\n"
-        "Command: /latest se latest media dekho.",
+    waiting_complaint.discard(message.chat.id)
+    bot.send_message(
+        message.chat.id,
+        START_CAPTION,
+        reply_markup=get_start_buttons(),
+        parse_mode="Markdown",
     )
 
 
-@bot.message_handler(commands=["latest"])
-def cmd_latest(message):
-    save_user(message)
-    try:
-        conn = get_db()
-        cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT title, media_type, file_path FROM media_items ORDER BY id DESC LIMIT 5")
-        rows = cur.fetchall()
-        cur.close()
-        conn.close()
-        if not rows:
-            bot.reply_to(message, "Abhi koi media upload nahi hai.")
-            return
-        text = "📌 Latest Media:\n\n" + "\n".join(
-            f"• [{r['media_type'].upper()}] {r['title']} ({r['file_path']})" for r in rows
+@bot.message_handler(commands=["complain"])
+def cmd_complain(message):
+    waiting_complaint.add(message.chat.id)
+    bot.reply_to(
+        message,
+        "✍️ Apni complaint likh kar bhejein. Main aapki complaint admin tak pahuncha dunga.",
+    )
+
+
+@bot.callback_query_handler(func=lambda call: True)
+def handle_callback(call):
+    data = call.data
+    bot.answer_callback_query(call.id)
+
+    messages = {
+        "btn_1": "✅ Aapne Button 1 dabaya hai. (Yahan apna feature/link set kar sakte hain)",
+        "btn_2": "✅ Aapne Button 2 dabaya hai.",
+        "btn_3": "✅ Aapne Button 3 dabaya hai.",
+        "btn_4": "✅ Aapne Button 4 dabaya hai.",
+        "btn_5": "✅ Aapne Button 5 dabaya hai.",
+        "btn_6": "✅ Aapne Button 6 dabaya hai.",
+        "btn_7": "✅ Aapne Button 7 dabaya hai.",
+    }
+    reply_text = messages.get(data, "Option selected.")
+    bot.send_message(call.message.chat.id, reply_text)
+
+
+@bot.message_handler(func=lambda m: True, content_types=["text", "photo", "video", "document"])
+def handle_messages(message):
+    chat_id = message.chat.id
+    user = message.from_user
+    uname = f"@{user.username}" if user.username else "No username"
+
+    if chat_id in waiting_complaint:
+        waiting_complaint.discard(chat_id)
+        complaint_body = message.text or message.caption or "[Media Complaint]"
+        admin_alert = (
+            "🚨 *New Complaint Aayi Hai!*\n"
+            f"👤 Name: {user.first_name or ''}\n"
+            f"🔗 User: {uname}\n"
+            f"🆔 ID: `{user.id}`\n\n"
+            f"📝 *Complaint:*\n{complaint_body}"
         )
-        bot.reply_to(message, text)
-    except Exception as e:
-        bot.reply_to(message, f"Error: {e}")
+        try:
+            bot.send_message(ADMIN_CHAT_ID, admin_alert, parse_mode="Markdown")
+            if message.content_type in ["photo", "video", "document"]:
+                bot.forward_message(ADMIN_CHAT_ID, chat_id, message.message_id)
+            bot.reply_to(message, "✅ Aapki complaint admin ko bhej di gayi hai!")
+        except Exception as e:
+            bot.reply_to(message, f"❌ Complaint bhejne mein error aaya: {e}")
+        return
 
-
-@bot.message_handler(content_types=["photo"])
-def handle_photo(message):
-    save_user(message)
-    try:
-        file_info = bot.get_file(message.photo[-1].file_id)
-        downloaded = bot.download_file(file_info.file_path)
-        fname = f"photo_{int(time.time())}_{message.message_id}.jpg"
-        full_path = os.path.join(UPLOAD_DIR, fname)
-        with open(full_path, "wb") as f:
-            f.write(downloaded)
-        caption = (message.caption or "Telegram Photo").strip()
-        save_media_record(caption, "photo", fname)
-        bot.reply_to(message, f"✅ Photo save ho gayi: `{fname}`", parse_mode="Markdown")
-    except Exception as e:
-        bot.reply_to(message, f"❌ Photo save error: {e}")
-
-
-@bot.message_handler(content_types=["video"])
-def handle_video(message):
-    save_user(message)
-    try:
-        file_info = bot.get_file(message.video.file_id)
-        downloaded = bot.download_file(file_info.file_path)
-        fname = f"video_{int(time.time())}_{message.message_id}.mp4"
-        full_path = os.path.join(UPLOAD_DIR, fname)
-        with open(full_path, "wb") as f:
-            f.write(downloaded)
-        caption = (message.caption or "Telegram Video").strip()
-        save_media_record(caption, "video", fname)
-        bot.reply_to(message, f"✅ Video save ho gayi: `{fname}`", parse_mode="Markdown")
-    except Exception as e:
-        bot.reply_to(message, f"❌ Video save error: {e}")
+    bot.reply_to(
+        message,
+        "Menu dekhne ke liye /start bhejein ya complaint ke liye /complain likhein.",
+    )
 
 
 if __name__ == "__main__":
