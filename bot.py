@@ -18,35 +18,30 @@ bot = telebot.TeleBot(BOT_TOKEN)
 waiting_complaint = set()
 
 
-def start_web_server():
+def start_php_server():
     try:
         subprocess.Popen(["php", "-S", f"0.0.0.0:{PORT}", "-t", "."])
     except Exception as e:
-        print("PHP server note:", e)
+        print("PHP server error:", e)
 
 
 def get_start_buttons():
     markup = types.InlineKeyboardMarkup()
+    for label, cb in [
+        ("First", "btn_first"),
+        ("Second", "btn_second"),
+        ("Third", "btn_third"),
+        ("Fourth", "btn_fourth"),
+        ("Fifth", "btn_fifth"),
+        ("Sixth", "btn_sixth"),
+        ("Seventh", "btn_seventh"),
+    ]:
+        markup.row(types.InlineKeyboardButton(label, callback_data=cb))
 
-    b1 = types.InlineKeyboardButton("First", callback_data="btn_first")
-    b2 = types.InlineKeyboardButton("Second", callback_data="btn_second")
-    b3 = types.InlineKeyboardButton("Third", callback_data="btn_third")
-    b4 = types.InlineKeyboardButton("Fourth", callback_data="btn_fourth")
-    b5 = types.InlineKeyboardButton("Fifth", callback_data="btn_fifth")
-    b6 = types.InlineKeyboardButton("Sixth", callback_data="btn_sixth")
-    b7 = types.InlineKeyboardButton("Seventh", callback_data="btn_seventh")
-
-    btn_use = types.InlineKeyboardButton("How to Use", callback_data="how_to_use")
-    btn_complain = types.InlineKeyboardButton("How to Complain", callback_data="how_to_complain")
-
-    markup.row(b1)
-    markup.row(b2)
-    markup.row(b3)
-    markup.row(b4)
-    markup.row(b5)
-    markup.row(b6)
-    markup.row(b7)
-    markup.row(btn_use, btn_complain)
+    markup.row(
+        types.InlineKeyboardButton("How to Use", callback_data="how_to_use"),
+        types.InlineKeyboardButton("How to Complain", callback_data="how_to_complain"),
+    )
     return markup
 
 
@@ -60,42 +55,36 @@ HOW_TO_USE_TEXT = (
     "📌 *How to Use*\n\n"
     "1. /start bhejein aur First se Seventh tak koi bhi button dabayein.\n"
     "2. Har button ka apna option/action open hoga.\n"
-    "3. Admin Panel ke liye apna PHP panel URL open karke login karein."
+    "3. Admin Panel ke liye `admin.php` link open karke login karein."
 )
 
 HOW_TO_COMPLAIN_TEXT = (
     "🆘 *How to Complain*\n\n"
-    "Apni complaint abhi yahan message mein likh kar bhejein (ya photo/video/file ke saath caption likhein).\n"
+    "Apni complaint abhi yahan message mein likh kar bhejein.\n"
     "Hamara *AI Assistant* aapki complaint samajh kar turant reply dega aur admin tak bhej dega."
 )
 
 
 def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
-    fallback_user_reply = (
+    fallback_user = (
         "✅ *Complaint Received!*\n\n"
-        "Aapki complaint register kar li gayi hai aur admin ko bhej di gayi hai. "
-        "Jald se jald iska solution kiya jayega."
+        "Aapki complaint register kar li gayi hai aur admin ko bhej di gayi hai."
     )
-    fallback_admin_summary = (
+    fallback_admin = (
         f"• User: {user_name} (`{user_id}`)\n"
-        f"• Category: General Support\n"
-        f"• Priority: Medium\n"
         f"• Summary: {complaint_text[:250]}"
     )
 
     if not FIREWORKS_API_KEY:
-        return fallback_user_reply, fallback_admin_summary
+        return fallback_user, fallback_admin
 
     prompt = (
-        "You are a polite, calm, and helpful support AI for a Telegram bot and web dashboard.\n"
-        "A user submitted this complaint:\n"
+        "You are a polite support AI for a Telegram bot and PHP admin panel.\n"
+        "User complaint:\n"
         f"\"{complaint_text}\"\n\n"
-        "Respond in natural Hinglish (matching simple Hindi/English mix) and format your output "
-        "with EXACTLY two sections separated by '---ADMIN---':\n"
-        "Section 1 (for the user): Acknowledge the complaint empathetically, give 1-2 quick helpful tips "
-        "or next steps if applicable, and confirm it has been forwarded to the admin.\n"
-        "Section 2 (after ---ADMIN---): Provide a crisp 3-line admin brief with Category, Priority "
-        "(Low/Medium/High), and Action Needed."
+        "Reply in Hinglish with TWO sections separated by '---ADMIN---':\n"
+        "1) Empathetic reply + quick helpful next step for the user.\n"
+        "2) Short 3-line admin brief (Category, Priority, Action Needed)."
     )
 
     try:
@@ -113,19 +102,17 @@ def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
             },
             timeout=25,
         )
-        res.raise_status()
-        data = res.json()
-        raw = (data["choices"][0]["message"]["content"] or "").strip()
-
+        res.raise_for_status()
+        raw = (res.json()["choices"][0]["message"]["content"] or "").strip()
         if "---ADMIN---" in raw:
-            user_part, admin_part = raw.split("---ADMIN---", 1)
-            return f"🤖 *AI Support Reply:*\n\n{user_part.strip()}", admin_part.strip()
+            u_part, a_part = raw.split("---ADMIN---", 1)
+            return f"🤖 *AI Support Reply:*\n\n{u_part.strip()}", a_part.strip()
         if raw:
-            return f"🤖 *AI Support Reply:*\n\n{raw}", fallback_admin_summary
+            return f"🤖 *AI Support Reply:*\n\n{raw}", fallback_admin
     except Exception as e:
         print("Fireworks AI error:", e)
 
-    return fallback_user_reply, fallback_admin_summary
+    return fallback_user, fallback_admin
 
 
 @bot.message_handler(commands=["start"])
@@ -151,7 +138,7 @@ def handle_callback(call):
     chat_id = call.message.chat.id
     bot.answer_callback_query(call.id)
 
-    btn_replies = {
+    replies = {
         "btn_first": "✅ *First* button selected.",
         "btn_second": "✅ *Second* button selected.",
         "btn_third": "✅ *Third* button selected.",
@@ -161,9 +148,9 @@ def handle_callback(call):
         "btn_seventh": "✅ *Seventh* button selected.",
     }
 
-    if data in btn_replies:
+    if data in replies:
         extra = f"\n🔗 Panel: {PANEL_URL}" if PANEL_URL else ""
-        bot.send_message(chat_id, btn_replies[data] + extra, parse_mode="Markdown")
+        bot.send_message(chat_id, replies[data] + extra, parse_mode="Markdown")
     elif data == "how_to_use":
         bot.send_message(chat_id, HOW_TO_USE_TEXT, parse_mode="Markdown")
     elif data == "how_to_complain":
@@ -180,26 +167,24 @@ def handle_messages(message):
 
     if chat_id in waiting_complaint:
         waiting_complaint.discard(chat_id)
-        complaint_body = (message.text or message.caption or "[Media attached without caption]").strip()
+        text = (message.text or message.caption or "[Media Complaint]").strip()
+        user_reply, admin_summary = handle_complaint_with_ai(text, full_name, user.id)
 
-        user_reply, admin_summary = handle_complaint_with_ai(complaint_body, full_name, user.id)
-
-        admin_alert = (
-            "🚨 *New AI-Handled Complaint*\n"
+        alert = (
+            "🚨 *New AI Complaint*\n"
             f"👤 Name: {full_name}\n"
             f"🔗 User: {uname}\n"
             f"🆔 ID: `{user.id}`\n\n"
-            f"📝 *Complaint:*\n{complaint_body}\n\n"
+            f"📝 *Complaint:*\n{text}\n\n"
             f"🧠 *AI Brief:*\n{admin_summary}"
         )
-
         try:
-            bot.send_message(ADMIN_CHAT_ID, admin_alert, parse_mode="Markdown")
+            bot.send_message(ADMIN_CHAT_ID, alert, parse_mode="Markdown")
             if message.content_type in ["photo", "video", "document"]:
                 bot.forward_message(ADMIN_CHAT_ID, chat_id, message.message_id)
             bot.reply_to(message, user_reply, parse_mode="Markdown")
         except Exception as e:
-            bot.reply_to(message, f"❌ Complaint bhejne mein error: {e}")
+            bot.reply_to(message, f"❌ Error: {e}")
         return
 
     bot.reply_to(
@@ -210,6 +195,5 @@ def handle_messages(message):
 
 
 if __name__ == "__main__":
-    threading.Thread(target=start_web_server, daemon=True).start()
-    print("Bot + PHP Web Service started...")
+    threading.Thread(target=start_php_server, daemon=True).start()
     bot.infinity_polling(skip_pending=True)
