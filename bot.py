@@ -26,7 +26,27 @@ FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions"
 app = Flask(__name__)
 bot = telebot.TeleBot(BOT_TOKEN)
 waiting_complaint = set()
-COLOR_BADGES = ["🟢", "🩷", "🔵", "🟡", "🟣", "🔴"]
+
+COLOR_CYCLE = ["🟢", "🔵", "🟡", "🩷", "🔴", "🟣"]
+BUTTON_TITLES = {
+    "btn_first": "First",
+    "btn_second": "Second",
+    "btn_third": "Third",
+    "btn_fourth": "Fourth",
+    "btn_fifth": "Fifth",
+    "btn_sixth": "Sixth",
+    "btn_seventh": "Seventh",
+    "how_to_use": "How to Use",
+    "how_to_complain": "How to Complain",
+}
+active_colors = {k: random.choice(COLOR_CYCLE) for k in BUTTON_TITLES}
+
+
+def next_color(current_badge: str) -> str:
+    if current_badge in COLOR_CYCLE:
+        idx = (COLOR_CYCLE.index(current_badge) + 1) % len(COLOR_CYCLE)
+        return COLOR_CYCLE[idx]
+    return random.choice(COLOR_CYCLE)
 
 
 def strip_md(text: str) -> str:
@@ -49,21 +69,27 @@ def safe_reply(message, text: str):
 
 def get_start_buttons():
     markup = types.InlineKeyboardMarkup()
-    for title, cb in [
-        ("First", "btn_first"),
-        ("Second", "btn_second"),
-        ("Third", "btn_third"),
-        ("Fourth", "btn_fourth"),
-        ("Fifth", "btn_fifth"),
-        ("Sixth", "btn_sixth"),
-        ("Seventh", "btn_seventh"),
+    for cb in [
+        "btn_first",
+        "btn_second",
+        "btn_third",
+        "btn_fourth",
+        "btn_fifth",
+        "btn_sixth",
+        "btn_seventh",
     ]:
-        badge = random.choice(COLOR_BADGES)
-        markup.row(types.InlineKeyboardButton(f"{badge} {title}", callback_data=cb))
+        badge = active_colors.get(cb, "🔵")
+        markup.row(types.InlineKeyboardButton(f"{badge} {BUTTON_TITLES[cb]}", callback_data=cb))
 
     markup.row(
-        types.InlineKeyboardButton(f"{random.choice(['🟢', '🔵', '🟡'])} How to Use", callback_data="how_to_use"),
-        types.InlineKeyboardButton(f"{random.choice(['🩷', '🔴', '🟣'])} How to Complain", callback_data="how_to_complain"),
+        types.InlineKeyboardButton(
+            f"{active_colors.get('how_to_use', '🟢')} {BUTTON_TITLES['how_to_use']}",
+            callback_data="how_to_use",
+        ),
+        types.InlineKeyboardButton(
+            f"{active_colors.get('how_to_complain', '🔴')} {BUTTON_TITLES['how_to_complain']}",
+            callback_data="how_to_complain",
+        ),
     )
     return markup
 
@@ -71,13 +97,13 @@ def get_start_buttons():
 START_TEXT = (
     "👋 Welcome!\n\n"
     "Neeche diye gaye buttons mein se apna option chunein.\n"
-    "Left mein How to Use aur right mein How to Complain diya gaya hai."
+    "Button dabane par uska color badge bhi live change hoga."
 )
 
 HOW_TO_USE_TEXT = (
     "📌 How to Use\n\n"
     "1. /start bhejein aur First se Seventh tak koi bhi button dabayein.\n"
-    "2. Har button ka apna option/action open hoga.\n"
+    "2. Har button ka apna option/action open hoga aur button color update hoga.\n"
     "3. Admin Panel ke liye /admin.php ya /login.php link open karke login karein."
 )
 
@@ -90,13 +116,13 @@ HOW_TO_COMPLAIN_TEXT = (
 
 def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
     fallback_user = (
-        "✅ Complaint Received!\n\n"
-        "Aapki complaint register kar li gayi hai aur admin ko bhej di gayi hai."
+        "⚠️ AI Key Not Active Yet\n\n"
+        "Aapki complaint admin ko bhej di gayi hai. Live AI reply ke liye Render par FIREWORKS_API_KEY set karein."
     )
     fallback_admin = f"• User: {user_name} ({user_id})\n• Summary: {complaint_text[:250]}"
 
     if not FIREWORKS_API_KEY:
-        print("Fireworks AI warning: FIREWORKS_API_KEY is not set.")
+        print("Fireworks AI warning: FIREWORKS_API_KEY is missing.")
         return fallback_user, fallback_admin
 
     prompt = (
@@ -155,8 +181,20 @@ def cmd_complain(message):
 def handle_callback(call):
     data = call.data
     chat_id = call.message.chat.id
+
+    if data in active_colors:
+        active_colors[data] = next_color(active_colors[data])
+        try:
+            bot.edit_message_reply_markup(
+                chat_id=chat_id,
+                message_id=call.message.message_id,
+                reply_markup=get_start_buttons(),
+            )
+        except Exception as e:
+            print("Button color update note:", e)
+
     try:
-        bot.answer_callback_query(call.id)
+        bot.answer_callback_query(call.id, text=f"Color: {active_colors.get(data, '🔵')}")
     except Exception:
         pass
 
