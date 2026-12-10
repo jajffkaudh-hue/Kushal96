@@ -2,29 +2,22 @@ import os
 import threading
 import time
 import random
+import html
 import requests
 import telebot
 from telebot import types
-from flask import Flask, jsonify
+from flask import Flask, Response
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ").strip()
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
+PORT = int(os.getenv("PORT", "10000"))
 
-# PHP runs on Render's main PORT; bot's internal health server uses BOT_WEB_PORT (10001)
-BOT_WEB_PORT = int(os.getenv("BOT_WEB_PORT", "10001"))
-PUBLIC_PORT = int(os.getenv("PORT", "10000"))
-
+# Apna panel / website link yahan env mein set karein (e.g. https://your-panel-link.com)
 PANEL_URL = (
     os.getenv("PANEL_URL", "").strip().rstrip("/")
     or os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    or f"http://localhost:{PORT}"
 )
-
-FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY", "").strip()
-FIREWORKS_MODEL = os.getenv(
-    "FIREWORKS_MODEL",
-    "accounts/fireworks/models/deepseek-v4p1-flash",
-).strip()
-FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions"
 
 app = Flask(__name__)
 bot = telebot.TeleBot(BOT_TOKEN)
@@ -52,22 +45,12 @@ def next_color(current_badge: str) -> str:
     return random.choice(COLOR_CYCLE)
 
 
-def strip_md(text: str) -> str:
-    return text.replace("*", "").replace("_", "").replace("`", "")
-
-
 def safe_send(chat_id: int, text: str, reply_markup=None):
-    try:
-        return bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode=None)
-    except Exception:
-        return bot.send_message(chat_id, strip_md(text), reply_markup=reply_markup, parse_mode=None)
+    return bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode=None)
 
 
 def safe_reply(message, text: str):
-    try:
-        return bot.reply_to(message, text, parse_mode=None)
-    except Exception:
-        return bot.reply_to(message, strip_md(text), parse_mode=None)
+    return bot.reply_to(message, text, parse_mode=None)
 
 
 def get_start_buttons():
@@ -100,72 +83,21 @@ def get_start_buttons():
 START_TEXT = (
     "👋 Welcome!\n\n"
     "Neeche diye gaye buttons mein se apna option chunein.\n"
-    "Button dabane par uska color badge bhi live change hoga."
+    "Button dabane par uska color change hoga."
 )
 
 HOW_TO_USE_TEXT = (
     "📌 How to Use\n\n"
     "1. /start bhejein aur First se Seventh tak koi bhi button dabayein.\n"
-    "2. Har button ka apna option/action open hoga aur button color update hoga.\n"
-    "3. Admin Panel ke liye /login.php ya /admin.php link open karke login karein."
+    "2. Button dabane par color badge badlega aur link/option milega.\n"
+    "3. Complaint bhejne ke liye How to Complain button dabayein."
 )
 
 HOW_TO_COMPLAIN_TEXT = (
-    "🆘 How to Complain\n\n"
-    "Apni complaint abhi yahan message mein likh kar bhejein.\n"
-    "Hamara AI Assistant aapki complaint samajh kar turant reply dega aur admin tak bhej dega."
+    "📩 How to Complain\n\n"
+    "Apni complaint abhi yahan message, photo, video ya file mein likh kar bhejein.\n"
+    "Aapki complaint seedha admin ko bhej di jayegi."
 )
-
-
-def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
-    fallback_user = (
-        "⚠️ AI Key Not Active Yet\n\n"
-        "Aapki complaint admin ko bhej di gayi hai. Live AI reply ke liye Render par FIREWORKS_API_KEY set karein."
-    )
-    fallback_admin = f"• User: {user_name} ({user_id})\n• Summary: {complaint_text[:250]}"
-
-    if not FIREWORKS_API_KEY:
-        print("Fireworks AI warning: FIREWORKS_API_KEY is missing.")
-        return fallback_user, fallback_admin
-
-    prompt = (
-        "You are a polite support AI for a Telegram bot and PHP admin panel.\n"
-        "User complaint:\n"
-        f"\"{complaint_text}\"\n\n"
-        "Reply in plain Hinglish without markdown symbols (*, _, `) in TWO parts separated by ---ADMIN---:\n"
-        "Part 1: Empathetic reply + quick helpful next step for the user.\n"
-        "Part 2: Short 3-line admin brief (Category, Priority, Action Needed)."
-    )
-
-    try:
-        res = requests.post(
-            FIREWORKS_URL,
-            headers={
-                "Authorization": f"Bearer {FIREWORKS_API_KEY}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": FIREWORKS_MODEL,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.4,
-                "max_tokens": 450,
-            },
-            timeout=25,
-        )
-        if not res.ok:
-            print(f"Fireworks AI HTTP {res.status_code}: {res.text[:400]}")
-            return fallback_user, fallback_admin
-
-        raw = strip_md((res.json()["choices"][0]["message"]["content"] or "").strip())
-        if "---ADMIN---" in raw:
-            u_part, a_part = raw.split("---ADMIN---", 1)
-            return f"🤖 AI Support Reply:\n\n{u_part.strip()}", a_part.strip()
-        if raw:
-            return f"🤖 AI Support Reply:\n\n{raw}", fallback_admin
-    except Exception as e:
-        print("Fireworks AI error:", e)
-
-    return fallback_user, fallback_admin
 
 
 @bot.message_handler(commands=["start"])
@@ -197,7 +129,7 @@ def handle_callback(call):
             print("Button color update note:", e)
 
     try:
-        bot.answer_callback_query(call.id, text=f"Color: {active_colors.get(data, '🔵')}")
+        bot.answer_callback_query(call.id, text=f"Color changed: {active_colors.get(data, '🔵')}")
     except Exception:
         pass
 
@@ -212,8 +144,7 @@ def handle_callback(call):
     }
 
     if data in replies:
-        extra = f"\n🔗 Login: {PANEL_URL}/login.php" if PANEL_URL else ""
-        safe_send(chat_id, replies[data] + extra)
+        safe_send(chat_id, f"{replies[data]}\n🔗 Link: {PANEL_URL}")
     elif data == "how_to_use":
         safe_send(chat_id, HOW_TO_USE_TEXT)
     elif data == "how_to_complain":
@@ -226,41 +157,94 @@ def handle_messages(message):
     chat_id = message.chat.id
     user = message.from_user
     uname = f"@{user.username}" if user.username else "No username"
-    full_name = strip_md(user.first_name or "User")
+    full_name = user.first_name or "User"
 
     if chat_id in waiting_complaint:
         waiting_complaint.discard(chat_id)
-        clean_text = strip_md((message.text or message.caption or "[Media Complaint]").strip())
-        user_reply, admin_summary = handle_complaint_with_ai(clean_text, full_name, user.id)
+        complaint_body = (message.text or message.caption or "[Media Complaint]").strip()
 
-        alert = (
-            "🚨 New AI Complaint\n"
+        admin_msg = (
+            "📩 New Complaint\n"
             f"👤 Name: {full_name}\n"
             f"🔗 User: {uname}\n"
             f"🆔 ID: {user.id}\n\n"
-            f"📝 Complaint:\n{clean_text}\n\n"
-            f"🧠 AI Brief:\n{admin_summary}"
+            f"📝 Complaint:\n{complaint_body}"
         )
         try:
-            safe_send(ADMIN_CHAT_ID, alert)
+            safe_send(ADMIN_CHAT_ID, admin_msg)
             if message.content_type in ["photo", "video", "document"]:
                 bot.forward_message(ADMIN_CHAT_ID, chat_id, message.message_id)
-            safe_reply(message, user_reply)
+            safe_reply(message, "✅ Aapki complaint admin ko bhej di gayi hai.")
         except Exception as e:
-            safe_reply(message, f"❌ Error: {e}")
+            safe_reply(message, f"❌ Complaint bhejne mein error aaya: {e}")
         return
 
-    safe_reply(message, "Menu ke liye /start bhejein ya complaint ke liye How to Complain button dabayein.")
+    safe_reply(message, "Menu ke liye /start bhejein ya complaint ke liye How to Complain dabayein.")
 
 
 @app.route("/")
 def home():
-    return jsonify({
-        "status": "online",
-        "service": "Telegram Bot Worker",
-        "panel_url": PANEL_URL or f"http://localhost:{PUBLIC_PORT}/login.php",
-        "ai_enabled": bool(FIREWORKS_API_KEY),
-    })
+    safe_url = html.escape(PANEL_URL, quote=True)
+    html_page = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bot Web Service</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }}
+  body {{
+    min-height: 100vh;
+    background: radial-gradient(circle at top, #1d4ed8 0%, #070b14 65%);
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }}
+  .box {{
+    width: 100%;
+    max-width: 440px;
+    background: rgba(13, 20, 36, 0.85);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 18px;
+    padding: 26px;
+    text-align: center;
+  }}
+  h1 {{ font-size: 1.3rem; margin-bottom: 10px; color: #38bdf8; }}
+  p {{ font-size: 0.9rem; color: #cbd5e1; margin-bottom: 18px; line-height: 1.45; }}
+  .link-box {{
+    background: #070b14;
+    border: 1px solid #243249;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 0.82rem;
+    color: #facc15;
+    word-break: break-all;
+    margin-bottom: 16px;
+  }}
+  a.btn {{
+    display: inline-block;
+    text-decoration: none;
+    background: linear-gradient(90deg, #38bdf8, #facc15);
+    color: #070b14;
+    font-weight: 800;
+    padding: 11px 18px;
+    border-radius: 10px;
+    font-size: 0.9rem;
+  }}
+</style>
+</head>
+<body>
+  <div class="box">
+    <h1>🤖 Telegram Bot Online</h1>
+    <p>Web service active hai. Neeche diye gaye link par click karke apna page/panel open karein.</p>
+    <div class="link-box">{safe_url}</div>
+    <a class="btn" href="{safe_url}" target="_blank" rel="noopener">Open Link</a>
+  </div>
+</body>
+</html>"""
+    return Response(html_page, status=200, mimetype="text/html")
 
 
 @app.route("/health")
@@ -283,7 +267,7 @@ def run_bot_polling():
 
 
 def keep_alive_loop():
-    target = f"{PANEL_URL}/login.php" if PANEL_URL else f"http://127.0.0.1:{BOT_WEB_PORT}/health"
+    target = f"{PANEL_URL}/health" if PANEL_URL.startswith("http") else f"http://127.0.0.1:{PORT}/health"
     time.sleep(15)
     while True:
         try:
@@ -296,4 +280,4 @@ def keep_alive_loop():
 if __name__ == "__main__":
     threading.Thread(target=run_bot_polling, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
-    app.run(host="127.0.0.1", port=BOT_WEB_PORT, debug=False)
+    app.run(host="0.0.0.0", port=PORT, debug=False)
