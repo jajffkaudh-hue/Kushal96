@@ -1,10 +1,22 @@
+#!/usr/bin/env bash
+set -e
+
+PORT="${PORT:-10000}"
+BOT_SCRIPT="/tmp/kushal_bot_runner.py"
+
+cat <<'EOF' > "$BOT_SCRIPT"
 import os
+import requests
 import telebot
 from telebot import types
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ")
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
 PANEL_URL = os.getenv("PANEL_URL", "")
+
+FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY", "").strip()
+FIREWORKS_MODEL = os.getenv("FIREWORKS_MODEL", "accounts/fireworks/models/gpt-oss-20b").strip()
+FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions"
 
 bot = telebot.TeleBot(BOT_TOKEN)
 waiting_complaint = set()
@@ -36,7 +48,7 @@ def get_start_buttons():
 
 
 START_TEXT = (
-    "👋 Welcome!\n\n"
+    "👋 *Welcome!*\n\n"
     "Neeche diye gaye buttons mein se apna option chunein.\n"
     "Left mein *How to Use* aur right mein *How to Complain* diya gaya hai."
 )
@@ -50,9 +62,67 @@ HOW_TO_USE_TEXT = (
 
 HOW_TO_COMPLAIN_TEXT = (
     "🆘 *How to Complain*\n\n"
-    "Apni complaint abhi yahan message mein likh kar bhejein (ya photo/video ke saath caption likhein).\n"
-    "Aapki complaint seedha admin ke paas bhej di jayegi."
+    "Apni complaint abhi yahan message mein likh kar bhejein (ya photo/video/file ke saath caption likhein).\n"
+    "Hamara *AI Assistant* aapki complaint samajh kar turant reply dega aur admin tak bhej dega."
 )
+
+
+def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
+    fallback_user_reply = (
+        "✅ *Complaint Received!*\n\n"
+        "Aapki complaint register kar li gayi hai aur admin ko bhej di gayi hai. "
+        "Jald se jald iska solution kiya jayega."
+    )
+    fallback_admin_summary = (
+        f"• User: {user_name} (`{user_id}`)\n"
+        f"• Category: General Support\n"
+        f"• Priority: Medium\n"
+        f"• Summary: {complaint_text[:250]}"
+    )
+
+    if not FIREWORKS_API_KEY:
+        return fallback_user_reply, fallback_admin_summary
+
+    prompt = (
+        "You are a polite, calm, and helpful support AI for a Telegram bot and web dashboard.\n"
+        "A user submitted this complaint:\n"
+        f"\"{complaint_text}\"\n\n"
+        "Respond in natural Hinglish (matching simple Hindi/English mix) and format your output "
+        "with EXACTLY two sections separated by '---ADMIN---':\n"
+        "Section 1 (for the user): Acknowledge the complaint empathetically, give 1-2 quick helpful tips "
+        "or next steps if applicable, and confirm it has been forwarded to the admin.\n"
+        "Section 2 (after ---ADMIN---): Provide a crisp 3-line admin brief with Category, Priority "
+        "(Low/Medium/High), and Action Needed."
+    )
+
+    try:
+        res = requests.post(
+            FIREWORKS_URL,
+            headers={
+                "Authorization": f"Bearer {FIREWORKS_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": FIREWORKS_MODEL,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.4,
+                "max_tokens": 450,
+            },
+            timeout=25,
+        )
+        res.raise_for_status()
+        data = res.json()
+        raw = (data["choices"][0]["message"]["content"] or "").strip()
+
+        if "---ADMIN---" in raw:
+            user_part, admin_part = raw.split("---ADMIN---", 1)
+            return f"🤖 *AI Support Reply:*\n\n{user_part.strip()}", admin_part.strip()
+        if raw:
+            return f"🤖 *AI Support Reply:*\n\n{raw}", fallback_admin_summary
+    except Exception as e:
+        print("Fireworks AI error:", e)
+
+    return fallback_user_reply, fallback_admin_summary
 
 
 @bot.message_handler(commands=["start"])
@@ -103,22 +173,28 @@ def handle_messages(message):
     chat_id = message.chat.id
     user = message.from_user
     uname = f"@{user.username}" if user.username else "No username"
+    full_name = user.first_name or "User"
 
     if chat_id in waiting_complaint:
         waiting_complaint.discard(chat_id)
-        complaint_body = message.text or message.caption or "[Media Complaint]"
-        admin_msg = (
-            "🚨 *New Complaint*\n"
-            f"👤 Name: {user.first_name or ''}\n"
+        complaint_body = (message.text or message.caption or "[Media attached without caption]").strip()
+
+        user_reply, admin_summary = handle_complaint_with_ai(complaint_body, full_name, user.id)
+
+        admin_alert = (
+            "🚨 *New AI-Handled Complaint*\n"
+            f"👤 Name: {full_name}\n"
             f"🔗 User: {uname}\n"
             f"🆔 ID: `{user.id}`\n\n"
-            f"📝 *Details:*\n{complaint_body}"
+            f"📝 *Complaint:*\n{complaint_body}\n\n"
+            f"🧠 *AI Brief:*\n{admin_summary}"
         )
+
         try:
-            bot.send_message(ADMIN_CHAT_ID, admin_msg, parse_mode="Markdown")
+            bot.send_message(ADMIN_CHAT_ID, admin_alert, parse_mode="Markdown")
             if message.content_type in ["photo", "video", "document"]:
                 bot.forward_message(ADMIN_CHAT_ID, chat_id, message.message_id)
-            bot.reply_to(message, "✅ Aapki complaint admin ko bhej di gayi hai!")
+            bot.reply_to(message, user_reply, parse_mode="Markdown")
         except Exception as e:
             bot.reply_to(message, f"❌ Complaint bhejne mein error: {e}")
         return
@@ -131,5 +207,23 @@ def handle_messages(message):
 
 
 if __name__ == "__main__":
-    print("Bot polling started...")
+    print("Embedded Telegram bot with Fireworks AI started...")
     bot.infinity_polling(skip_pending=True)
+EOF
+
+start_php() {
+  while true; do
+    php -S 0.0.0.0:"$PORT" -t . || true
+    sleep 2
+  done
+}
+
+start_bot() {
+  while true; do
+    python "$BOT_SCRIPT" || true
+    sleep 3
+  done
+}
+
+start_php &
+start_bot
