@@ -1,15 +1,21 @@
 import os
 import time
+import random
 import subprocess
 import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 import requests
 import telebot
 from telebot import types
 
+# ================= CONFIG =================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGsCQ")
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
-PANEL_URL = os.getenv("PANEL_URL", "")
+PANEL_URL = os.getenv("PANEL_URL", "").strip().rstrip("/")
 PORT = int(os.getenv("PORT", "10000"))
+PHP_INTERNAL_PORT = int(os.getenv("PHP_INTERNAL_PORT", "8080"))
 
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY", "").strip()
 FIREWORKS_MODEL = os.getenv("FIREWORKS_MODEL", "accounts/fireworks/models/gpt-oss-20b").strip()
@@ -18,12 +24,21 @@ FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions"
 bot = telebot.TeleBot(BOT_TOKEN)
 waiting_complaint = set()
 
+# Button styles (green="success", pink/red="danger", blue="primary")
+BUTTON_STYLES = ["success", "danger", "primary"]
 
-def start_php_server():
+
+def make_random_button(text: str, callback_data: str):
+    chosen_style = random.choice(BUTTON_STYLES)
     try:
-        subprocess.Popen(["php", "-S", f"0.0.0.0:{PORT}", "-t", "."])
-    except Exception as e:
-        print("PHP server note:", e)
+        return types.InlineKeyboardButton(text, callback_data=callback_data, style=chosen_style)
+    except TypeError:
+        btn = types.InlineKeyboardButton(text, callback_data=callback_data)
+        try:
+            setattr(btn, "style", chosen_style)
+        except Exception:
+            pass
+        return btn
 
 
 def get_start_buttons():
@@ -37,11 +52,11 @@ def get_start_buttons():
         ("Sixth", "btn_sixth"),
         ("Seventh", "btn_seventh"),
     ]:
-        markup.row(types.InlineKeyboardButton(label, callback_data=cb))
+        markup.row(make_random_button(label, cb))
 
     markup.row(
-        types.InlineKeyboardButton("How to Use", callback_data="how_to_use"),
-        types.InlineKeyboardButton("How to Complain", callback_data="how_to_complain"),
+        make_random_button("How to Use", "how_to_use"),
+        make_random_button("How to Complain", "how_to_complain"),
     )
     return markup
 
@@ -56,7 +71,7 @@ HOW_TO_USE_TEXT = (
     "📌 *How to Use*\n\n"
     "1. /start bhejein aur First se Seventh tak koi bhi button dabayein.\n"
     "2. Har button ka apna option/action open hoga.\n"
-    "3. Admin Panel ke liye `admin.php` link open karke login karein."
+    "3. Admin Panel ke liye web link open karke login karein."
 )
 
 HOW_TO_COMPLAIN_TEXT = (
@@ -66,6 +81,7 @@ HOW_TO_COMPLAIN_TEXT = (
 )
 
 
+# ================= AI COMPLAINT HANDLER =================
 def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
     fallback_user = (
         "✅ *Complaint Received!*\n\n"
@@ -116,6 +132,7 @@ def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
     return fallback_user, fallback_admin
 
 
+# ================= TELEGRAM BOT HANDLERS =================
 @bot.message_handler(commands=["start"])
 def cmd_start(message):
     waiting_complaint.discard(message.chat.id)
@@ -150,7 +167,7 @@ def handle_callback(call):
     }
 
     if data in replies:
-        extra = f"\n🔗 Panel: {PANEL_URL}" if PANEL_URL else ""
+        extra = f"\n🔗 Panel: {PANEL_URL}/admin.php" if PANEL_URL else ""
         bot.send_message(chat_id, replies[data] + extra, parse_mode="Markdown")
     elif data == "how_to_use":
         bot.send_message(chat_id, HOW_TO_USE_TEXT, parse_mode="Markdown")
@@ -195,16 +212,103 @@ def handle_messages(message):
     )
 
 
-if __name__ == "__main__":
-    threading.Thread(target=start_php_server, daemon=True).start()
+# ================= RENDER PORT + PHP PROXY SERVER =================
+def run_php_worker():
+    while True:
+        try:
+            proc = subprocess.Popen(
+                ["php", "-S", f"127.0.0.1:{PHP_INTERNAL_PORT}", "-t", "."],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            proc.wait()
+        except Exception as e:
+            print("PHP worker note:", e)
+        time.sleep(2)
+
+
+class RenderBridgeHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        return
+
+    def _proxy_or_status(self, method: str):
+        target_path = self.path if self.path != "/" else "/admin.php"
+        php_url = f"http://127.0.0.1:{PHP_INTERNAL_PORT}{urllib.parse.quote(target_path, safe='/?=&')}"
+
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        body = self.rfile.read(length) if length > 0 else None
+
+        forward_headers = {}
+        for h_name in ("Cookie", "Content-Type", "User-Agent"):
+            val = self.headers.get(h_name)
+            if val:
+                forward_headers[h_name] = val
+
+        try:
+            resp = requests.request(
+                method=method,
+                url=php_url,
+                data=body,
+                headers=forward_headers,
+                allow_redirects=False,
+                timeout=10,
+            )
+            self.send_response(resp.status_code)
+            for k, v in resp.headers.items():
+                lk = k.lower()
+                if lk in ("content-type", "location", "set-cookie"):
+                    self.send_header(k, v)
+            content = resp.content
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+        except Exception:
+            host = self.headers.get("Host", f"localhost:{PORT}")
+            scheme = "https" if "onrender.com" in host else "http"
+            link = PANEL_URL or f"{scheme}://{host}"
+            html = (
+                f"<html><body style='background:#070b14;color:#e2e8f0;font-family:sans-serif;padding:24px;'>"
+                f"<h3>Service Running</h3>"
+                f"<p>Admin Panel Link: <a style='color:#60a5fa;' href='{link}/admin.php'>{link}/admin.php</a></p>"
+                f"</body></html>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+
+    def do_GET(self):
+        self._proxy_or_status("GET")
+
+    def do_POST(self):
+        self._proxy_or_status("POST")
+
+    def do_HEAD(self):
+        self._proxy_or_status("HEAD")
+
+
+def start_port_server():
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), RenderBridgeHandler)
+    print(f"Listening on 0.0.0.0:{PORT}")
+    server.serve_forever()
+
+
+def run_bot_loop():
     try:
         bot.delete_webhook(drop_pending_updates=False)
     except Exception as e:
-        print("Webhook clear note:", e)
+        print("Webhook note:", e)
 
     while True:
         try:
             bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
         except Exception as e:
-            print("Polling retry:", e)
+            print("Bot polling retry:", e)
             time.sleep(5)
+
+
+if __name__ == "__main__":
+    threading.Thread(target=run_php_worker, daemon=True).start()
+    threading.Thread(target=run_bot_loop, daemon=True).start()
+    start_port_server()
