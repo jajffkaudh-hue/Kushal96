@@ -11,14 +11,16 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGs
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
 PORT = int(os.getenv("PORT", "10000"))
 
-# Render automatically sets RENDER_EXTERNAL_URL; fallback to PANEL_URL if provided
 PANEL_URL = (
     os.getenv("PANEL_URL", "").strip().rstrip("/")
     or os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
 )
 
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY", "").strip()
-FIREWORKS_MODEL = os.getenv("FIREWORKS_MODEL", "accounts/fireworks/models/gpt-oss-20b").strip()
+FIREWORKS_MODEL = os.getenv(
+    "FIREWORKS_MODEL",
+    "accounts/fireworks/models/deepseek-v4p1-flash",
+).strip()
 FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions"
 
 app = Flask(__name__)
@@ -94,6 +96,7 @@ def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
     fallback_admin = f"• User: {user_name} ({user_id})\n• Summary: {complaint_text[:250]}"
 
     if not FIREWORKS_API_KEY:
+        print("Fireworks AI warning: FIREWORKS_API_KEY is not set.")
         return fallback_user, fallback_admin
 
     prompt = (
@@ -120,7 +123,10 @@ def handle_complaint_with_ai(complaint_text: str, user_name: str, user_id: int):
             },
             timeout=25,
         )
-        res.raise_for_status()
+        if not res.ok:
+            print(f"Fireworks AI HTTP {res.status_code}: {res.text[:400]}")
+            return fallback_user, fallback_admin
+
         raw = strip_md((res.json()["choices"][0]["message"]["content"] or "").strip())
         if "---ADMIN---" in raw:
             u_part, a_part = raw.split("---ADMIN---", 1)
