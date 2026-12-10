@@ -12,7 +12,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "9197292396:AAHT6uU8WCNF47Wmxx8POXUE9V1ZqUyGs
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "9154278073"))
 PORT = int(os.getenv("PORT", "10000"))
 
-# Apna panel / website link yahan env mein set karein (e.g. https://your-panel-link.com)
 PANEL_URL = (
     os.getenv("PANEL_URL", "").strip().rstrip("/")
     or os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
@@ -23,7 +22,13 @@ app = Flask(__name__)
 bot = telebot.TeleBot(BOT_TOKEN)
 waiting_complaint = set()
 
-COLOR_CYCLE = ["🟢", "🔵", "🟡", "🩷", "🔴", "🟣"]
+# Matches first screenshot color feel: Green (success), Blue (primary), Red (danger)
+COLOR_MODES = [
+    ("🟢", "success"),
+    ("🔵", "primary"),
+    ("🔴", "danger"),
+]
+
 BUTTON_TITLES = {
     "btn_first": "First",
     "btn_second": "Second",
@@ -35,27 +40,39 @@ BUTTON_TITLES = {
     "how_to_use": "How to Use",
     "how_to_complain": "How to Complain",
 }
-active_colors = {k: random.choice(COLOR_CYCLE) for k in BUTTON_TITLES}
+
+# Initial layout matching your second screenshot
+button_styles = {
+    "btn_first": 0,       # Green
+    "btn_second": 1,      # Blue
+    "btn_third": 2,       # Red
+    "btn_fourth": 0,      # Green
+    "btn_fifth": 1,       # Blue
+    "btn_sixth": 2,       # Red
+    "btn_seventh": 0,     # Green
+    "how_to_use": 1,      # Blue
+    "how_to_complain": 2, # Red
+}
 
 
-def next_color(current_badge: str) -> str:
-    if current_badge in COLOR_CYCLE:
-        idx = (COLOR_CYCLE.index(current_badge) + 1) % len(COLOR_CYCLE)
-        return COLOR_CYCLE[idx]
-    return random.choice(COLOR_CYCLE)
+def cycle_style(cb_key: str) -> tuple[str, str]:
+    idx = (button_styles.get(cb_key, 0) + 1) % len(COLOR_MODES)
+    button_styles[cb_key] = idx
+    return COLOR_MODES[idx]
 
 
-def safe_send(chat_id: int, text: str, reply_markup=None):
-    return bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode=None)
+def make_btn(cb_key: str) -> dict:
+    emoji, style_name = COLOR_MODES[button_styles.get(cb_key, 0)]
+    label = BUTTON_TITLES[cb_key]
+    return {
+        "text": f"{emoji} {label}",
+        "callback_data": cb_key,
+        "style": style_name,
+    }
 
 
-def safe_reply(message, text: str):
-    return bot.reply_to(message, text, parse_mode=None)
-
-
-def get_start_buttons():
-    markup = types.InlineKeyboardMarkup()
-    for cb in [
+def get_start_markup_dict() -> dict:
+    rows = [[make_btn(k)] for k in [
         "btn_first",
         "btn_second",
         "btn_third",
@@ -63,21 +80,43 @@ def get_start_buttons():
         "btn_fifth",
         "btn_sixth",
         "btn_seventh",
-    ]:
-        badge = active_colors.get(cb, "🔵")
-        markup.row(types.InlineKeyboardButton(f"{badge} {BUTTON_TITLES[cb]}", callback_data=cb))
+    ]]
+    rows.append([make_btn("how_to_use"), make_btn("how_to_complain")])
+    return {"inline_keyboard": rows}
 
-    markup.row(
-        types.InlineKeyboardButton(
-            f"{active_colors.get('how_to_use', '🟢')} {BUTTON_TITLES['how_to_use']}",
-            callback_data="how_to_use",
-        ),
-        types.InlineKeyboardButton(
-            f"{active_colors.get('how_to_complain', '🔴')} {BUTTON_TITLES['how_to_complain']}",
-            callback_data="how_to_complain",
-        ),
-    )
-    return markup
+
+def tg_api(method: str, payload: dict):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+    res = requests.post(url, json=payload, timeout=20)
+    data = res.json()
+    # Fallback if Telegram server rejects custom 'style' field on buttons
+    if not data.get("ok") and "reply_markup" in payload:
+        cleaned_rows = []
+        for row in payload["reply_markup"].get("inline_keyboard", []):
+            cleaned_rows.append([
+                {"text": b["text"], "callback_data": b["callback_data"]}
+                for b in row
+            ])
+        fallback_payload = dict(payload)
+        fallback_payload["reply_markup"] = {"inline_keyboard": cleaned_rows}
+        res = requests.post(url, json=fallback_payload, timeout=20)
+        data = res.json()
+    return data
+
+
+def safe_send(chat_id: int, text: str, reply_markup_dict=None):
+    payload = {"chat_id": chat_id, "text": text}
+    if reply_markup_dict is not None:
+        payload["reply_markup"] = reply_markup_dict
+    return tg_api("sendMessage", payload)
+
+
+def safe_reply(message, text: str):
+    return tg_api("sendMessage", {
+        "chat_id": message.chat.id,
+        "text": text,
+        "reply_to_message_id": message.message_id,
+    })
 
 
 START_TEXT = (
@@ -89,8 +128,8 @@ START_TEXT = (
 HOW_TO_USE_TEXT = (
     "📌 How to Use\n\n"
     "1. /start bhejein aur First se Seventh tak koi bhi button dabayein.\n"
-    "2. Button dabane par color badge badlega aur link/option milega.\n"
-    "3. Complaint bhejne ke liye How to Complain button dabayein."
+    "2. Button dabane par color change hoga aur option/link milega.\n"
+    "3. Complaint bhejne ke liye How to Complain dabayein."
 )
 
 HOW_TO_COMPLAIN_TEXT = (
@@ -103,7 +142,18 @@ HOW_TO_COMPLAIN_TEXT = (
 @bot.message_handler(commands=["start"])
 def cmd_start(message):
     waiting_complaint.discard(message.chat.id)
-    safe_send(message.chat.id, START_TEXT, reply_markup=get_start_buttons())
+    safe_send(message.chat.id, START_TEXT, reply_markup_dict=get_start_markup_dict())
+
+
+@bot.message_handler(commands=["admin"])
+def cmd_admin(message):
+    if message.from_user.id != ADMIN_CHAT_ID:
+        safe_reply(message, "⛔ Ye command sirf admin ke liye hai.")
+        return
+    safe_send(
+        message.chat.id,
+        f"🛠️ Admin Access\n\n🔗 Link: {PANEL_URL}\n🆔 Admin ID: {ADMIN_CHAT_ID}",
+    )
 
 
 @bot.message_handler(commands=["complain"])
@@ -117,19 +167,17 @@ def handle_callback(call):
     data = call.data
     chat_id = call.message.chat.id
 
-    if data in active_colors:
-        active_colors[data] = next_color(active_colors[data])
-        try:
-            bot.edit_message_reply_markup(
-                chat_id=chat_id,
-                message_id=call.message.message_id,
-                reply_markup=get_start_buttons(),
-            )
-        except Exception as e:
-            print("Button color update note:", e)
+    new_emoji, new_style = ("🔵", "primary")
+    if data in button_styles:
+        new_emoji, new_style = cycle_style(data)
+        tg_api("editMessageReplyMarkup", {
+            "chat_id": chat_id,
+            "message_id": call.message.message_id,
+            "reply_markup": get_start_markup_dict(),
+        })
 
     try:
-        bot.answer_callback_query(call.id, text=f"Color changed: {active_colors.get(data, '🔵')}")
+        bot.answer_callback_query(call.id, text=f"{new_emoji} {new_style}")
     except Exception:
         pass
 
